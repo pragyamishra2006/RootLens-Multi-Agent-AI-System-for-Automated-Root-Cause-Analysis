@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autonomous SRE Agent</title><style>
+body{font:15px system-ui;background:#f3f6fb;color:#172033;margin:0}.wrap{max-width:1050px;margin:30px auto;padding:0 16px}
+header,.card{background:white;border:1px solid #dce4ef;border-radius:12px;padding:20px;margin:16px 0}
+header{background:#17365d;color:white}h1{margin:0 0 5px}h2{font-size:18px}button,select,input{padding:10px;border-radius:7px;border:1px solid #cbd5e1}
+button{background:#1d4ed8;color:white;border:0;cursor:pointer;margin:4px}button.alt{background:#475569}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.tile{background:#f8fafc;padding:12px;border-radius:8px;border:1px solid #e2e8f0}
+.hidden{display:none}.muted{color:#64748b}.pill{background:#dbeafe;color:#1e40af;padding:4px 8px;border-radius:20px}
+</style></head><body><div class="wrap">
+<header><h1>Autonomous SRE Agent</h1><div>Multi-agent incident investigation · evidence-based RCA · human approval</div></header>
+<div class="card"><h2>1. Create simulated incident</h2>
+<select id="scenario"><option value="slow_database">Slow database</option><option value="cpu_spike">CPU spike</option>
+<option value="memory_leak">Memory leak</option><option value="bad_deploy">Bad deployment</option></select>
+<button onclick="createIncident()">Create incident</button><span id="status" class="muted"></span>
+<p class="muted">Synthetic logs, metrics and traces are generated for the selected fault.</p></div>
+<div id="incident" class="card hidden"><h2>2. Incident</h2><div id="overview"></div>
+<button id="run" onclick="runInvestigation()">Run multi-agent investigation</button></div>
+<div id="results" class="card hidden"><h2>3. Investigation results</h2><div id="summary" class="grid"></div>
+<h2>Ranked root-cause hypotheses</h2><ol id="hypotheses"></ol><h2>Agent evidence</h2><ul id="evidence"></ul>
+<h2>Remediation proposal</h2><div id="remedy"></div>
+<div id="approval"><input id="note" placeholder="Optional review note"><button onclick="decide(true)">Approve</button>
+<button class="alt" onclick="decide(false)">Reject</button></div><h2>Postmortem</h2><div id="postmortem"></div></div>
+<div class="card"><h2>Agent workflow</h2><div class="grid" id="agents"></div></div>
+</div><script>
+let iid=null;const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function call(url,opts={}){let r=await fetch(url,{headers:{"Content-Type":"application/json"},...opts}),d=await r.json();if(!r.ok)throw Error(d.detail||"Request failed");return d}
+async function createIncident(){try{let d=await call("/api/incidents",{method:"POST",body:JSON.stringify({scenario:$("scenario").value})});iid=d.id;
+$("status").textContent=" Created "+iid;$("incident").classList.remove("hidden");$("results").classList.add("hidden");
+$("overview").innerHTML=`<span class="pill">${esc(iid)}</span> <b>${esc(d.scenario)}</b><p>${d.logs.length} logs · ${d.metrics.length} metric samples · ${d.traces.length} spans</p>`;
+$("run").disabled=false}catch(e){alert(e.message)}}
+async function runInvestigation(){try{$("run").disabled=true;let d=await call(`/api/incidents/${iid}/investigate`,{method:"POST"});render(d)}catch(e){alert(e.message);$("run").disabled=false}}
+function render(d){$("results").classList.remove("hidden");
+let vals=[["Severity",d.severity],["Suspect services",d.suspect_services.join(", ")],["Top-1",d.evaluation.top1_accuracy],["Top-3",d.evaluation.top3_accuracy],["Diagnosis time",d.evaluation.diagnosis_time_ms+" ms"],["Evidence signals",d.evaluation.evidence_signals]];
+$("summary").innerHTML=vals.map(([a,b])=>`<div class="tile"><b>${esc(a)}</b>${esc(b)}</div>`).join("");
+$("hypotheses").innerHTML=d.hypotheses.map(h=>`<li><b>${esc(h.cause)}</b> — ${esc(h.service)} · confidence ${h.confidence} · ${h.verified?"VERIFIED":"unverified"}</li>`).join("");
+$("evidence").innerHTML=d.evidence.map(e=>`<li><b>${esc(e.source)}:</b> ${esc(e.summary)}</li>`).join("");
+$("remedy").innerHTML=esc(d.remediation.proposal)+"<p class='muted'>"+esc(d.remediation.safety_note)+"</p>";
+$("postmortem").innerHTML=`<b>${esc(d.postmortem.title)}</b><p>Root cause: ${esc(d.postmortem.root_cause)}</p><ul>${d.postmortem.timeline.map(t=>`<li>${esc(t.time)} — ${esc(t.event)}</li>`).join("")}</ul><b>Follow-ups</b><ul>${d.postmortem.follow_ups.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`}
+async function decide(approved){try{let d=await call(`/api/incidents/${iid}/approve`,{method:"POST",body:JSON.stringify({approved,note:$("note").value})});
+$("remedy").innerHTML+="<p><b>"+esc(d.message)+" Status: "+esc(d.status)+"</b></p>";$("approval").classList.add("hidden")}catch(e){alert(e.message)}}
+$("agents").innerHTML=["Triage Agent","Log Agent","Metrics Agent","Trace Agent","Hypothesis Agent","Verification Agent","Human Approval Gate","Postmortem Agent"].map(x=>`<div class="tile"><b>${x}</b></div>`).join("");
+</script></body></html>
